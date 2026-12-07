@@ -1,0 +1,14 @@
+# 비밀값은 절대 커밋하지 않는다
+.env
+.env.*
+!.env.example
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log
+.DS_Store
+
+# 개발 도구 임시 상태 파일
+.omc/
