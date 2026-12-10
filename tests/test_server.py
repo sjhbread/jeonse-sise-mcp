@@ -94,7 +94,8 @@ async def test_failure_over_http_is_a_normal_result_not_an_error(monkeypatch):
         res = r.json()["result"]
         assert res["isError"] is False
         assert res["structuredContent"]["ok"] is False
-        assert res["structuredContent"]["fallback"] == "사용자가 직접 알려 준 시세로 계산하세요"
+        assert res["structuredContent"]["error_code"] == "NO_KEY"
+        assert "fallback" not in res["structuredContent"]
 
 
 # ------------------------------------------------------------ 선택 인증

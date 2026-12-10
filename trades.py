@@ -5,6 +5,8 @@
 - 실패는 예외로 던지지 않고 ok=False 로 돌려준다. 일부 달만 성공했을 때 일부 숫자를
   내보내면 오해를 부르므로, 한 달이라도 실패하면 전체를 실패로 처리한다.
 - serviceKey 값은 로그, 오류 문장, 응답 어디에도 나오지 않게 가린다.
+- 바깥 글자(국토부 응답의 건물명·동 이름, 포털 오류 문장, 도구 입력)는 safe_text 로 거르거나
+  아예 싣지 않는다. 결과 문장은 사실만 적고 Agent에게 하는 지시는 넣지 않는다.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from urllib.parse import quote, unquote
 
 import httpx
 
+import safe_text
 import sigungu
 
 log = logging.getLogger("sise")
@@ -33,8 +36,15 @@ MAX_PARALLEL_MONTHS = 4
 KST = timezone(timedelta(hours=9))
 
 NOTE = "실거래가는 신고된 과거 거래 기록이며 현재 시세와 다를 수 있음. 해제된 거래가 포함될 수 있음."
-FALLBACK = "사용자가 직접 알려 준 시세로 계산하세요"
 OK_CODES = {"000", "00"}  # 신 게이트웨이는 000, 구형 응답은 00
+NAME_MAX = 40  # 건물명 검색어·표시 최대 글자 수
+DONG_MAX = 20
+# 포털 게이트웨이 오류 번호 -> 우리가 정한 설명(포털이 보낸 문장은 싣지 않는다)
+PORTAL_CODES = {
+    "1": "어플리케이션 오류", "12": "해당 오픈API 서비스 없음", "20": "서비스 접근 거부",
+    "22": "서비스 요청 제한 횟수 초과", "30": "등록되지 않은 서비스키", "31": "기한 만료된 서비스키",
+    "32": "등록되지 않은 IP", "99": "기타 오류",
+}
 
 # property_type -> (엔드포인트 경로, 한글 이름, 건물명 태그)
 PROPERTY_TYPES: dict[str, tuple[str, str, str]] = {
@@ -46,7 +56,11 @@ AREA_TAGS = ("excluUseAr", "exclUseAr")
 
 
 class SiseError(Exception):
-    """사용자에게 한 줄로 보여 줄 수 있는 오류. 메시지에는 키가 들어가면 안 된다."""
+    """사용자에게 한 줄로 보여 줄 수 있는 오류. 메시지에는 키도, 바깥 글자도 들어가면 안 된다."""
+
+    def __init__(self, message: str, code: str = "UPSTREAM_ERROR"):
+        super().__init__(message)
+        self.code = code
 
 
 # ---------------------------------------------------------------- 키 가리기
@@ -101,21 +115,21 @@ def parse_response(xml_text: str) -> tuple[list[dict[str, str]], int | None]:
     try:
         root = ET.fromstring(xml_text.strip())
     except ET.ParseError:
-        raise SiseError("국토교통부 API 응답(XML)을 해석하지 못했습니다.") from None
+        raise SiseError("국토교통부 API 응답(XML)을 해석하지 못했습니다.", "PARSE_ERROR") from None
 
     # 게이트웨이(키 오류, 호출 한도 등)가 돌려주는 형식
     if root.tag == "OpenAPI_ServiceResponse":
-        code = _text(root.find(".//returnReasonCode")) or "?"
-        msg = _text(root.find(".//returnAuthMsg")) or _text(root.find(".//errMsg")) or "알 수 없음"
-        raise SiseError(f"공공데이터포털 오류(코드 {code}): {mask(msg)}")
+        code = re.sub(r"\D", "", _text(root.find(".//returnReasonCode")))[:4] or "?"
+        known = PORTAL_CODES.get(code)
+        raise SiseError(f"공공데이터포털 오류(코드 {code}" + (f": {known})" if known else ")"))
 
     if root.tag != "response":
-        raise SiseError("국토교통부 API 응답 형식이 예상과 다릅니다.")
+        raise SiseError("국토교통부 API 응답 형식이 예상과 다릅니다.", "PARSE_ERROR")
 
     code = _text(root.find("./header/resultCode"))
     if code not in OK_CODES:
-        msg = _text(root.find("./header/resultMsg")) or "알 수 없음"
-        raise SiseError(f"국토교통부 API 오류코드 {code or '없음'}: {mask(msg)}")
+        shown = re.sub(r"\D", "", code)[:4] or "없음"
+        raise SiseError(f"국토교통부 API 오류코드 {shown}")
 
     items = []
     for item in root.findall("./body/items/item"):
@@ -136,9 +150,9 @@ async def _get(client: httpx.AsyncClient, url: str, params: dict[str, Any], key:
         async with asyncio.timeout(REQUEST_TIMEOUT):
             resp = await client.get(url, params=params, timeout=REQUEST_TIMEOUT)
     except (TimeoutError, httpx.TimeoutException):
-        raise SiseError(f"국토교통부 API가 {REQUEST_TIMEOUT:g}초 안에 응답하지 않았습니다.") from None
+        raise SiseError(f"국토교통부 API가 {REQUEST_TIMEOUT:g}초 안에 응답하지 않았습니다.", "TIMEOUT") from None
     except httpx.HTTPError:
-        raise SiseError("국토교통부 API에 연결하지 못했습니다.") from None
+        raise SiseError("국토교통부 API에 연결하지 못했습니다.", "NETWORK_ERROR") from None
 
     if resp.status_code != 200:
         try:  # 오류 본문이 XML 이면 더 구체적인 사유를 쓴다
@@ -195,11 +209,11 @@ def to_trade(item: dict[str, str], ptype: str) -> Trade | None:
     amount = _to_int(item.get("dealAmount", ""))
     y, m, d = (_to_int(item.get(k, "")) for k in ("dealYear", "dealMonth", "dealDay"))
     if amount is None or y is None or m is None or d is None:
-        raise SiseError("거래 항목의 금액이나 계약일 형식이 예상과 다릅니다.")
+        raise SiseError("거래 항목의 금액이나 계약일 형식이 예상과 다릅니다.", "PARSE_ERROR")
     try:
         day = date(y, m, d)
     except ValueError:
-        raise SiseError("거래 항목의 계약일이 올바르지 않습니다.") from None
+        raise SiseError("거래 항목의 계약일이 올바르지 않습니다.", "PARSE_ERROR") from None
     area = None
     for tag in AREA_TAGS:
         raw = item.get(tag, "").strip()
@@ -207,13 +221,13 @@ def to_trade(item: dict[str, str], ptype: str) -> Trade | None:
             try:
                 area = float(raw)
             except ValueError:
-                raise SiseError("거래 항목의 전용면적 형식이 예상과 다릅니다.") from None
+                raise SiseError("거래 항목의 전용면적 형식이 예상과 다릅니다.", "PARSE_ERROR") from None
             break
     return Trade(
         day=day,
         amount=amount,
-        name=item.get(PROPERTY_TYPES[ptype][2], ""),
-        dong=item.get("umdNm", ""),
+        name=safe_text.safe_label(item.get(PROPERTY_TYPES[ptype][2], ""), NAME_MAX),
+        dong=safe_text.safe_label(item.get("umdNm", ""), DONG_MAX),
         area=area,
         floor=_to_int(item.get("floor", "")),
         build_year=_to_int(item.get("buildYear", "")),
@@ -268,8 +282,8 @@ def _summary(label: str, lawd_cd: str, name: str | None, area_min: float | None,
     return ", ".join(parts)
 
 
-def failure(msg: str) -> dict[str, Any]:
-    return {"ok": False, "error": mask(msg), "fallback": FALLBACK}
+def failure(msg: str, code: str) -> dict[str, Any]:
+    return {"ok": False, "error_code": code, "error": mask(msg)}
 
 
 # ---------------------------------------------------------------- 진입점
@@ -289,37 +303,45 @@ async def get_recent_trades(
         return await _run(lawd_cd, property_type, name, area_min, area_max, months, client, today)
     except SiseError as e:
         log.warning("조회 실패: %s", e)
-        return failure(str(e))
+        return failure(str(e), e.code)
     except Exception as e:  # noqa: BLE001 - 어떤 경우에도 예외를 밖으로 던지지 않는다
         log.error("예상하지 못한 오류: %s", type(e).__name__)
-        return failure("예상하지 못한 오류가 발생해 조회하지 못했습니다.")
+        return failure("예상하지 못한 오류가 발생해 조회하지 못했습니다.", "UNEXPECTED")
 
 
 async def _run(lawd_cd, property_type, name, area_min, area_max, months, client, today):
     # ---- 입력 검사(키보다 먼저: 잘못된 입력은 키가 없어도 같은 답이 나가게)
     lawd_cd = str(lawd_cd).strip()
     if not re.fullmatch(r"\d{5}", lawd_cd):
-        raise SiseError("lawd_cd는 숫자 5자리여야 합니다. find_sigungu_code로 먼저 찾아 보세요.")
+        raise SiseError("lawd_cd 형식 오류: 숫자 5자리 시군구 코드만 받습니다.", "INVALID_INPUT")
     ptype = str(property_type).strip().lower()
     if ptype not in PROPERTY_TYPES:
-        raise SiseError("property_type은 apt(아파트), villa(연립다세대), officetel 중 하나여야 합니다.")
+        raise SiseError("property_type 값 오류: apt(아파트), villa(연립다세대), officetel(오피스텔)만 받습니다.",
+                        "INVALID_INPUT")
     try:
         months = int(months)
     except (TypeError, ValueError):
-        raise SiseError("months는 1~12 사이 정수여야 합니다.") from None
+        raise SiseError("months 값 오류: 1~12 사이 정수만 받습니다.", "INVALID_INPUT") from None
     months = max(1, min(12, months))
-    name = (name or "").strip() or None
+    if name is not None and str(name).strip():
+        checked = safe_text.valid_input(name, NAME_MAX)
+        if checked is None:  # 입력 글자는 결과에 다시 싣지 않는다
+            raise SiseError(f"name 형식 오류: 건물명은 한글·영문·숫자 {NAME_MAX}자 이내만 받습니다.",
+                            "INVALID_INPUT")
+        name = checked
+    else:
+        name = None
     if area_min is not None and area_max is not None and area_min > area_max:
-        raise SiseError("area_min이 area_max보다 클 수 없습니다.")
+        raise SiseError("area_min이 area_max보다 큽니다.", "INVALID_INPUT")
 
     region = sigungu.by_code(lawd_cd)
     if region is not None and region.has_children:
         gus = ", ".join(f"{c.name.split()[-1]}={c.lawd_cd}" for c in sigungu.children_of(region))
-        raise SiseError(f"{region.name}는 구 단위 코드로 조회해야 합니다({gus}).")
+        raise SiseError(f"{region.name}는 구 단위 코드로만 조회됩니다({gus}).", "INVALID_INPUT")
 
     key = normalize_key(os.environ.get("DATA_GO_KR_KEY", ""))
     if not key:
-        raise SiseError("DATA_GO_KR_KEY 환경변수가 설정되지 않아 조회할 수 없습니다.")
+        raise SiseError("서버에 DATA_GO_KR_KEY 환경변수가 설정되지 않아 조회할 수 없습니다.", "NO_KEY")
 
     today = today or datetime.now(KST).date()
     yms = month_list(today, months)
@@ -375,8 +397,7 @@ async def _run(lawd_cd, property_type, name, area_min, area_max, months, client,
     if not trades:
         base.update(
             median_manwon=None, min_manwon=None, max_manwon=None, recent=[],
-            message="조건에 맞는 거래가 0건입니다. 기간(months)을 늘리거나 건물명·면적 조건을 "
-                    "넓혀 보고, 그래도 없으면 사용자가 직접 알려 준 시세로 계산하세요.",
+            message="조건에 맞는 거래가 0건입니다.",
             note=NOTE,
         )
         return base
@@ -390,12 +411,12 @@ async def _run(lawd_cd, property_type, name, area_min, area_max, months, client,
         recent=[
             {
                 "contract_date": t.day.isoformat(),
-                "name": t.name,
-                "dong": t.dong,
                 "area_m2": t.area,
                 "floor": t.floor,
                 "build_year": t.build_year,
                 "amount_manwon": t.amount,
+                # 국토부 자료의 표시용 문자열(걸러서 전달, 지시처럼 보이면 빈 값)
+                "source_text": {"building_name": t.name, "dong": t.dong},
             }
             for t in recent
         ],

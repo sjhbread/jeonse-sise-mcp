@@ -12,6 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import safe_text
+
 DATA_FILE = Path(__file__).resolve().parent / "data" / "sigungu.csv"
 MAX_CANDIDATES = 5
 
@@ -38,14 +40,12 @@ SIDO_ALIASES: dict[str, tuple[str, ...]] = {
 # 통합 전 광주광역시였던 5개 구. 나머지 시군은 옛 전라남도였다.
 GWANGJU_GU = {"12210", "12240", "12270", "12300", "12330"}
 
-NOTE = (
-    "LAWD_CD는 법정동코드 앞 5자리(시군구)입니다. 후보가 여러 개이면 임의로 고르지 말고 "
-    "사용자에게 어느 지역인지 확인하세요."
-)
+QUERY_MAX = 30
+NOTE = "LAWD_CD는 법정동코드 앞 5자리(시군구)입니다. 같은 이름의 후보가 여러 개일 수 있습니다."
 NO_MATCH_HINT = (
-    "일치하는 시군구가 없습니다. '서울 마포구', '수원시 영통구'처럼 시도+시군구로 다시 입력해 보세요. "
+    "일치하는 시군구가 없습니다. 검색어는 '서울 마포구', '수원시 영통구'처럼 시도+시군구 형태를 받습니다. "
     "2026년 행정구역 개편으로 이름이 바뀐 곳(인천 중구/동구/서구, 광주·전남 통합, 화성·부천 일반구 등)은 "
-    "새 이름으로 찾아야 합니다."
+    "새 이름으로만 검색됩니다."
 )
 
 
@@ -105,12 +105,20 @@ def _score(tokens: list[str], s: Sigungu) -> int | None:
 
 
 def search(query: str) -> dict[str, Any]:
-    query = (query or "").strip()
-    if not query:
+    if not str(query or "").strip():
         return {
             "ok": False,
+            "error_code": "INVALID_INPUT",
             "error": "지역 이름이 비어 있습니다. 예: '마포구', '수원시 영통구'",
         }
+    checked = safe_text.valid_input(query, QUERY_MAX)
+    if checked is None:  # 입력 글자는 결과에 다시 싣지 않는다
+        return {
+            "ok": False,
+            "error_code": "INVALID_INPUT",
+            "error": f"지역 이름 형식 오류: 한글·영문·숫자 {QUERY_MAX}자 이내만 받습니다.",
+        }
+    query = checked
 
     tokens = query.split()
     nospace = "".join(tokens)
@@ -155,6 +163,6 @@ def search(query: str) -> dict[str, Any]:
     elif total > len(picked):
         result["message"] = (
             f"일치하는 곳이 {total}곳이라 상위 {len(picked)}곳만 보여 줍니다. "
-            "시도 이름을 함께 넣어 다시 찾아 보세요."
+            "시도 이름이 함께 있으면 후보가 줄어듭니다."
         )
     return result

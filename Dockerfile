@@ -15,7 +15,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY server.py sigungu.py trades.py ./
+COPY server.py sigungu.py trades.py safe_text.py ./
 COPY data ./data
 
 USER app

@@ -20,7 +20,6 @@ import trades
 from fake_portal import APT_ROWS, FAKE_KEY, FAKE_KEY_ENCODED, Portal, response_xml
 
 TODAY = date(2026, 12, 7)
-FALLBACK = "사용자가 직접 알려 준 시세로 계산하세요"
 NOTE = "실거래가는 신고된 과거 거래 기록이며 현재 시세와 다를 수 있음. 해제된 거래가 포함될 수 있음."
 
 
@@ -142,7 +141,7 @@ async def test_identical_trades_have_stable_order():
     rows = [("시험단지Z", "59.0", 50000, 2026, 12, 1, 3, False)] * 2 + \
            [("시험단지Y", "59.0", 50000, 2026, 12, 1, 3, False)]
     r, _ = await call(portal=Portal(rows=rows), months=1)
-    assert [x["name"] for x in r["recent"]] == ["시험단지Y", "시험단지Z", "시험단지Z"]
+    assert [x["source_text"]["building_name"] for x in r["recent"]] == ["시험단지Y", "시험단지Z", "시험단지Z"]
 
 
 async def test_cancelled_trades_excluded():
@@ -193,7 +192,8 @@ async def test_encoded_key_is_decoded_once(monkeypatch):
 
 def assert_safe_failure(r):
     assert r["ok"] is False
-    assert r["fallback"] == FALLBACK
+    assert "fallback" not in r  # 결과에 Agent에게 하는 지시를 넣지 않는다
+    assert isinstance(r["error_code"], str) and r["error_code"]
     assert isinstance(r["error"], str) and "\n" not in r["error"] and r["error"]
     for secret in (FAKE_KEY, FAKE_KEY_ENCODED, "FAKE-KEY"):
         assert secret not in json.dumps(r, ensure_ascii=False)
@@ -213,7 +213,8 @@ async def test_missing_key(monkeypatch):
 async def test_wrong_key_returns_gateway_error():
     r, _ = await call(portal=Portal(expect_key="OTHER"))
     assert_safe_failure(r)
-    assert "30" in r["error"] and "SERVICE_KEY_IS_NOT_REGISTERED_ERROR" in r["error"]
+    assert "30" in r["error"] and "등록되지 않은 서비스키" in r["error"]
+    assert "SERVICE_KEY_IS_NOT_REGISTERED_ERROR" not in r["error"]  # 포털 문장은 싣지 않는다
 
 
 async def test_timeout_from_transport():
@@ -252,7 +253,7 @@ async def test_api_error_code_in_header():
         return httpx.Response(200, text=response_xml([], code="99", msg=f"테스트 오류 {FAKE_KEY}"))
     r, _ = await call(client=httpx.AsyncClient(transport=httpx.MockTransport(err)))
     assert_safe_failure(r)  # 오류 메시지에 키가 섞여 와도 가려져야 한다
-    assert "99" in r["error"] and "***" in r["error"]
+    assert "99" in r["error"] and "테스트 오류" not in r["error"]  # 포털 문장은 싣지 않는다
 
 
 async def test_http_error_status():

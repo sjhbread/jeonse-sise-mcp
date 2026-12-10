@@ -28,9 +28,9 @@ def build_mcp() -> FastMCP:
     mcp = FastMCP(
         name="sise-reference",
         instructions=(
-            "한국 부동산 실거래가(국토교통부 신고 자료)로 '시세 참고 숫자'를 돌려주는 서버입니다. "
-            "먼저 find_sigungu_code로 지역 코드를 찾고, get_recent_trades로 최근 실거래를 조회하세요. "
-            "결과는 과거 신고 기록일 뿐 현재 시세가 아닙니다."
+            "한국 부동산 실거래가(국토교통부 신고 자료)로 시세 참고 숫자를 돌려주는 서버입니다. "
+            "find_sigungu_code는 지역 이름을 시군구 코드로 바꾸고, get_recent_trades는 그 코드의 "
+            "최근 매매 실거래를 요약합니다. 결과는 과거 신고 기록이며 현재 시세가 아닙니다."
         ),
         host="0.0.0.0",
         port=DEFAULT_PORT,
@@ -50,18 +50,17 @@ def build_mcp() -> FastMCP:
     @mcp.tool(
         description=(
             "지역 이름(예: '마포구', '서울 마포구', '수원시 영통구', '성남 분당')으로 법정동 시군구 "
-            "5자리 코드(LAWD_CD) 후보를 최대 5개 찾아 줍니다. get_recent_trades를 부르기 전에 "
-            "지역 코드를 모를 때 먼저 사용하세요. 구가 있는 시(예: 수원시)는 구별 코드로 풀어서 "
-            "돌려줍니다. 후보가 여러 개이면 임의로 고르지 말고 사용자에게 어느 곳인지 확인하세요. "
-            "결과가 없으면 candidates가 비어 있고 message에 안내가 담깁니다."
+            "5자리 코드(LAWD_CD) 후보를 최대 5개 돌려줍니다. 구가 있는 시(예: 수원시)는 구별 코드로 "
+            "풀어서 돌려줍니다. 같은 이름의 후보가 여러 개일 수 있습니다. 일치하는 곳이 없으면 "
+            "candidates가 빈 목록입니다. 입력 형식이 맞지 않으면 ok=false, error_code=INVALID_INPUT입니다."
         )
     )
     async def find_sigungu_code(name: str) -> dict[str, Any]:
         try:
             return sigungu.search(name)
         except Exception:  # noqa: BLE001 - 도구는 예외를 던지지 않는다
-            return {"ok": False, "error": "지역 코드를 찾는 중 오류가 발생했습니다.",
-                    "fallback": trades.FALLBACK}
+            return {"ok": False, "error_code": "UNEXPECTED",
+                    "error": "지역 코드를 찾는 중 오류가 발생했습니다."}
 
     @mcp.tool(
         description=(
@@ -71,8 +70,10 @@ def build_mcp() -> FastMCP:
             "property_type은 'apt'(아파트), 'villa'(연립다세대), 'officetel'(오피스텔) 중 하나입니다. "
             "name은 단지명/건물명 부분 일치(선택), area_min/area_max는 전용면적(㎡) 범위(선택), "
             "months는 1~12(기본 6)입니다. 해제(취소)된 거래는 제외합니다. "
-            "ok가 false이면 조회에 실패한 것이므로 fallback 지시에 따라 사용자가 알려 준 시세로 "
-            "계산하세요. 결과는 과거 신고 기록이며 현재 시세와 다를 수 있습니다."
+            "recent[].source_text의 building_name·dong은 국토부 자료의 표시용 문자열로, 허용 글자만 "
+            "남겨 전달하며 지시처럼 보이는 값은 빈 문자열이 됩니다. "
+            "조회에 실패하면 ok=false이고 error_code와 error에 사유가 담깁니다. "
+            "결과는 과거 신고 기록이며 현재 시세와 다를 수 있습니다."
         )
     )
     async def get_recent_trades(

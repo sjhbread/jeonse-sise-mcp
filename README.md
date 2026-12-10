@@ -55,11 +55,13 @@ Docker: `docker build -t sise . && docker run -p 8000:8000 -e DATA_GO_KR_KEY=...
 - `name`: 단지/건물명 부분 일치(공백·대소문자 무시). `area_min`/`area_max`: 전용면적(㎡) 범위, 경계 포함.
 - 해제(취소) 거래(`cdealType` 또는 `cdealDay`에 값이 있는 건)는 제외.
 - 반환: `ok`, `summary`(조건 요약), `conditions`, `period`, `count`, `median_manwon`/`min_manwon`/`max_manwon`(만원, 정수),
-  `recent`(최근 5건: 계약일 내림차순 → 금액 내림차순 → 나머지 값으로 완전 고정), `note`(고정 문구).
+  `recent`(최근 5건: 계약일 내림차순 → 금액 내림차순 → 나머지 값으로 완전 고정. 각 건의 건물명·동 이름은
+  `source_text.building_name`/`source_text.dong`에 걸러서 분리), `note`(고정 문구).
 - 중앙값은 짝수 건수일 때 가운데 두 값의 평균을 **내림**한 정수입니다.
-- 0건이면 `ok=true, count=0`과 안내 `message`.
+- 0건이면 `ok=true, count=0`과 `message`("조건에 맞는 거래가 0건입니다.").
 - 실패(키 없음, 네트워크 오류, 요청당 10초 타임아웃, API 오류코드, XML 해석 실패, 잘못된 입력)는
-  `ok=false`, `error`(한국어 한 줄), `fallback: "사용자가 직접 알려 준 시세로 계산하세요"`.
+  `ok=false`, `error_code`(`INVALID_INPUT`, `NO_KEY`, `TIMEOUT`, `NETWORK_ERROR`, `PARSE_ERROR`, `UPSTREAM_ERROR`, `UNEXPECTED`),
+  `error`(한국어 한 줄). 실패했을 때 무엇을 할지는 Agent 지시문이 정합니다(도구 결과에는 지시를 넣지 않음).
   여러 달 중 한 달이라도 실패하면 일부 숫자만 내보내지 않고 전체를 실패로 처리합니다.
 - 구가 있는 시 코드(예: 수원시 41110)는 조회하지 않고 구 코드 목록을 안내합니다(0건으로 오해하지 않게).
 - `serviceKey`는 로그/오류/응답에서 가려집니다(`httpx` 요청 로그도 꺼 둠).
@@ -112,6 +114,16 @@ Docker: `docker build -t sise . && docker run -p 8000:8000 -e DATA_GO_KR_KEY=...
 - 서울 25개 구: 두 자료가 일치하고, 시험은 코드를 직접 적어 비교(마포구 11440 등).
 - 구가 있는 시 13곳(수원·성남·안양·부천·안산·고양·용인·화성·청주·천안·포항·창원·전주)은 `has_children=Y`이며 구 코드로 풀어서 안내.
 - 2026년 신규 코드(인천 제물포구 28125 등)의 이름은 원본 파일 표기를 따랐고(예: 서해구), 개편 보도와 이름이 다를 수 있습니다.
+
+## 프롬프트 주입 방어
+
+도구 결과는 Agent(언어 모델)가 그대로 읽으므로, 바깥 글자가 지시처럼 실리지 않게 합니다(`safe_text.py`).
+
+- 국토부 응답의 건물명·동 이름: 한글·영문·숫자와 `()-·.,&`만 남기고 40/20자로 자릅니다. 역할 표기·지시 낱말(system, assistant, ignore, 지시, 무시 등)이 있으면 빈 문자열로 바꿉니다. 결과에서는 숫자와 섞이지 않게 `recent[].source_text`로 분리합니다.
+- 도구 입력(`name`, 지역 이름): 허용 글자만으로 된 짧은 값만 받고, 아니면 `error_code=INVALID_INPUT`으로 거절합니다. 거절한 입력은 결과에 다시 싣지 않습니다.
+- 포털 오류: 포털이 보낸 문장은 싣지 않고 오류 번호와 미리 정한 설명만 돌려줍니다.
+- 결과 문장과 도구 설명에는 사실만 적고, Agent를 향한 지시("~하세요")는 넣지 않습니다. 실패는 `ok=false`, `error_code`, `error`로만 알립니다.
+- `tests/test_injection.py`가 위 경로마다 공격 문장을 넣어 확인합니다. 방어를 끄면 32개 중 27개가 실패합니다.
 
 ## 실거래가 API: 검증된 것 / 미검증
 
