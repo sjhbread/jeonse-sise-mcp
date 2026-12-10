@@ -121,18 +121,18 @@ Docker: `docker build -t sise . && docker run -p 8000:8000 -e DATA_GO_KR_KEY=...
 |---|---|---|
 | 아파트 `RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade`, 요청 변수 | 검증(문서) | https://www.data.go.kr/data/15126469/openapi.do |
 | `pageNo`, `numOfRows` | 검증(상세자료 API 문서+블로그 예제) | https://www.data.go.kr/en/data/15126468/openapi.do |
-| 연립다세대 `RTMSDataSvcRHTrade/getRTMSDataSvcRHTrade` | 검증(블로그가 이 주소로 호출한 예제) | https://datadoctorblog.com/2025/03/17/Py-Crawling-API-gov-MUH-Trade/ |
+| 연립다세대 `RTMSDataSvcRHTrade2/getRTMSDataSvcRHTrade2` | **검증(실호출 2026-12-10)**: 포털 활용신청 상세의 End Point가 `RHTrade2`. 마포구 2026-11 `resultCode 000`, 57건. 옛 `RHTrade`는 같은 키로 `코드 30` | 공공데이터포털 활용신청 상세 |
 | 연립다세대 응답 XML 형식과 태그(`mhouseNm`, `excluUseAr`, `dealAmount`, `dealYear/Month/Day`, `floor`, `buildYear`, `umdNm`, `cdealType`, `cdealDay`), 성공 `resultCode 000/OK`, `totalCount` | 검증(실제 응답 조각) | 위 블로그 |
-| 아파트 응답 태그(`aptNm`, `excluUseAr`, `dealAmount` 등) | **부분 검증**: 상세자료(`...Dev`) 오퍼레이션의 예제로만 확인. 일반 오퍼레이션이 같은 태그를 쓰는지는 미확인 | https://datadoctorblog.com/2025/03/17/Py-Crawling-API-gov-APT-trade/ |
-| 오피스텔 주소 `RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade` | **미검증**(검색 요약에서만 확인) | |
-| 오피스텔 응답 태그(`offiNm` 등) | **미검증**(이름 추정) | |
+| 아파트 응답 태그(`aptNm`, `excluUseAr`, `dealAmount` 등) | **검증(실호출 2026-12-07)**: 마포구 최근 3개월 194건, 단지명·면적·층·금액 정상 | |
+| 오피스텔 주소 `RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade` | **검증(실호출 2026-12-07)**: 마포구 최근 3개월 91건 | |
+| 오피스텔 응답 태그(`offiNm` 등) | **검증(실호출 2026-12-07)**: 건물명 정상 출력 | |
 | 키 오류 응답 `OpenAPI_ServiceResponse`/`returnReasonCode 30` | 부분 검증(블로그에 오류 예제) | |
 | 해제 표시: `cdealType`=`O`, `cdealDay`=해제일 | 부분 검증(예제에서 `O`와 날짜 확인. `O`의 뜻은 문서로 확인 못함) | |
-| 연립다세대가 `RHTrade2` 경로여야 하는지 | **미검증/상충**: 일부 저장소는 `RHTrade2`를 사용(403 오류 사례를 언급). 공식 페이지/블로그는 `RHTrade` | 키 발급 후 첫 호출에서 확인 |
+| 연립다세대가 `RHTrade2` 경로여야 하는지 | **해결**: `RHTrade2`가 맞음(위 줄). 2026-12-10 코드 수정 | |
 | `numOfRows=1000` 허용 여부, 호출 한도 | **미검증** | |
 | 2026년 신규 시군구 코드를 API가 받는지 | **미검증** | |
-| `https` 직접 호출 | **미검증**(문서 예시는 https, 일부 블로그는 http만 된다고 함) | |
-| 실제 키로 라이브 호출 | **한 번도 안 함**(이 PC에 키 없음) | |
+| `https` 직접 호출 | **검증(실호출)** | |
+| 실제 키로 라이브 호출 | **함**(2026-12-07, 12-10. 아파트·오피스텔·연립다세대 3종 모두 성공) | |
 
 ## 시험
 
@@ -144,7 +144,7 @@ Docker: `docker build -t sise . && docker run -p 8000:8000 -e DATA_GO_KR_KEY=...
 
 ## 남은 위험
 
-- 실제 API 호출을 한 번도 못 했습니다. 오피스텔 태그, 아파트 일반 오퍼레이션 태그, `RHTrade2` 문제는 키 발급 후 실응답으로 확인해야 합니다.
+- 실제 API 호출로 3종(아파트·오피스텔·연립다세대) 주소와 태그를 확인했습니다. 연립다세대는 `RHTrade2` 주소로 고쳤습니다(2026-12-10).
 - 코드표의 2026 신규/변경 항목은 요약 도구로 옮겨 적었습니다. 원본 파일 대조가 필요합니다.
 - 시험은 Python 3.14에서 돌렸고(이 PC에 3.12 없음), 이미지는 3.12-slim입니다. 패키지 고정 버전의 3.12 설치는 확인하지 못했습니다.
 - `mcp` SDK는 2.x에서 `FastMCP`가 `MCPServer`로 바뀌어 `1.30.0`으로 고정했습니다.

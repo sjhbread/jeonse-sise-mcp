@@ -170,7 +170,7 @@ async def test_other_region_has_zero_trades():
 
 @pytest.mark.parametrize("ptype,tag,path", [
     ("apt", "aptNm", "/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade"),
-    ("villa", "mhouseNm", "/1613000/RTMSDataSvcRHTrade/getRTMSDataSvcRHTrade"),
+    ("villa", "mhouseNm", "/1613000/RTMSDataSvcRHTrade2/getRTMSDataSvcRHTrade2"),
     ("officetel", "offiNm", "/1613000/RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade"),
 ])
 async def test_property_types_use_right_endpoint_and_name_tag(ptype, tag, path):

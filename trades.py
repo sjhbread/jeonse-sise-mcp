@@ -39,7 +39,7 @@ OK_CODES = {"000", "00"}  # 신 게이트웨이는 000, 구형 응답은 00
 # property_type -> (엔드포인트 경로, 한글 이름, 건물명 태그)
 PROPERTY_TYPES: dict[str, tuple[str, str, str]] = {
     "apt": ("RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade", "아파트", "aptNm"),
-    "villa": ("RTMSDataSvcRHTrade/getRTMSDataSvcRHTrade", "연립다세대", "mhouseNm"),
+    "villa": ("RTMSDataSvcRHTrade2/getRTMSDataSvcRHTrade2", "연립다세대", "mhouseNm"),
     "officetel": ("RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade", "오피스텔", "offiNm"),
 }
 AREA_TAGS = ("excluUseAr", "exclUseAr")
